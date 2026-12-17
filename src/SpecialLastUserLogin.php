@@ -66,29 +66,29 @@ class SpecialLastUserLogin extends SpecialPage {
 
 		$fields = [
 			'user_name' => 'lastuserlogin-userid',
-			'user_real_name' => 'lastuserlogin-username',
-			'user_email' => 'lastuserlogin-useremail',
-			'user_email_authenticated' => 'lastuserlogin-useremailauthenticated',
 			'user_touched' => 'lastuserlogin-lastlogin',
 		];
 
 		// Get order_by and validate it
-		$orderby = $request->getRawVal( 'order_by' ) ?? 'user_name';
+		$orderby = $request->getRawVal( 'order_by' ) ?? 'user_touched';
 		if ( !isset( $fields[ $orderby ] ) ) {
-			$orderby = 'user_name';
+			$orderby = 'user_touched';
 		}
 
 		// Get order_type and validate it
 		$ordertype = $request->getRawVal( 'order_type' );
-		if ( $ordertype !== 'DESC' ) {
-			$ordertype = 'ASC';
+		if ( $ordertype !== 'ASC' ) {
+			$ordertype = 'DESC';
 		}
 
 		// Get ALL users, paginated
 		$dbr = $this->dbProvider->getReplicaDatabase();
+		$conds = [ 'user_is_temp' => 0 ];
+		$conds[] = 'user_name != ' . $dbr->addQuotes( 'Maintenance script' );
+		$conds[] = 'user_name != ' . $dbr->addQuotes( 'MediaWiki default' );
 		$result = $dbr->select(
 			// @phan-suppress-next-line SecurityCheck-SQLInjection The $orderby is validated above
-			'user', array_keys( $fields ), 'user_is_temp = 0', __METHOD__, [ 'ORDER BY' => $orderby . ' ' . $ordertype ]
+			'user', array_keys( $fields ), $conds, __METHOD__, [ 'ORDER BY' => $orderby . ' ' . $ordertype ]
 		);
 		if ( $result === false ) {
 			$output->addHTML( Html::element( 'p', [], $this->msg( 'lastuserlogin-nousers' )->text() ) );
@@ -119,7 +119,16 @@ class SpecialLastUserLogin extends SpecialPage {
 				if ( $key === 'user_touched' ) {
 					$lastLogin = $lang->timeanddate( wfTimestamp( TS_MW, $row->$key ), true );
 					$secondsAgo = time() - (int)wfTimestamp( TS_UNIX, $row->$key );
-					$daysAgo = $lang->formatNum( round( $secondsAgo / 3600 / 24, 2 ) );
+					if ( $secondsAgo >= 86400 ) {
+						$daysAgo = $lang->formatNum( round( $secondsAgo / 86400, 2 ) ) . ' d';
+					} elseif ( $secondsAgo >= 3600 ) {
+						$hours = (int)floor( $secondsAgo / 3600 );
+						$minutes = (int)floor( ( $secondsAgo % 3600 ) / 60 );
+						$daysAgo = $lang->formatNum( $hours ) . ' h ' . $lang->formatNum( $minutes ) . ' min';
+					} else {
+						$minutes = max( 1, (int)floor( $secondsAgo / 60 ) );
+						$daysAgo = $lang->formatNum( $minutes ) . ' min';
+					}
 					$out .= Html::element( 'td', [], $lastLogin );
 					$out .= Html::element( 'td',
 						[ 'style' => 'text-align: right' ],
@@ -129,11 +138,6 @@ class SpecialLastUserLogin extends SpecialPage {
 					$userPage = Title::makeTitle( NS_USER, $row->$key );
 					$userName = $linkRenderer->makeLink( $userPage, $userPage->getText() );
 					$out .= '<td>' . $userName . '</td>';
-				} elseif ( $key === 'user_email_authenticated' ) {
-					$out .= Html::element( 'td',
-						[],
-						$this->msg( 'htmlform-' . ( $row->$key ? 'yes' : 'no' ) )->text()
-					);
 				} else {
 					$out .= '<td>' . htmlspecialchars( $row->$key ) . '</td>';
 				}
